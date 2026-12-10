@@ -1,0 +1,43 @@
+name: log-sensors
+
+on:
+  # Primary trigger: cron-job.org POSTs to the workflow_dispatch API
+  # (GitHub's schedule trigger is unreliable / often dropped).
+  workflow_dispatch:
+  # Backup only. UTC 12:00-00:00 = JST 21:00-09:00.
+  schedule:
+    - cron: '*/30 12-23 * * *'
+    - cron: '0 0 * * *'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: log-sensors
+  cancel-in-progress: false
+
+jobs:
+  log:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Log sensor values
+        env:
+          SWITCHBOT_TOKEN: ${{ secrets.SWITCHBOT_TOKEN }}
+          SWITCHBOT_SECRET: ${{ secrets.SWITCHBOT_SECRET }}
+        run: python3 switchbot.py log data/sensors.csv
+
+      - name: Commit log
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/sensors.csv
+          if git diff --cached --quiet; then
+            echo "no changes"
+            exit 0
+          fi
+          git commit -m "log sensors [skip ci]"
+          git pull --rebase origin main
+          git push
