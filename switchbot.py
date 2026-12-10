@@ -103,6 +103,7 @@ def cmd_log(csv_path):
             continue
         if "temperature" not in status:
             continue
+        lowered = {k.lower(): v for k, v in status.items()}
         row = {
             "timestamp_jst": now,
             "device_id": d["deviceId"],
@@ -110,7 +111,7 @@ def cmd_log(csv_path):
             "device_type": d.get("deviceType", ""),
         }
         for field in SENSOR_FIELDS:
-            row[field] = status.get(field, "")
+            row[field] = lowered.get(field, "")
         rows.append(row)
     if not rows:
         sys.exit("no sensor devices found")
