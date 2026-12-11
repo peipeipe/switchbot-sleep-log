@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>室内センサーログ</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --background: #f2f6f7;
+      --surface: #fff;
+      --text: #17282d;
+      --muted: #4c626a;
+      --line: #d6e1e5;
+      --bedroom: #087a72;
+      --other: #5b51ad;
+      --selected: #14574f;
+      --selected-text: #fff;
+      --error: #a12728;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --background: #101b20;
+        --surface: #18272d;
+        --text: #edf6f7;
+        --muted: #b3c8cf;
+        --line: #354952;
+        --bedroom: #62d6c3;
+        --other: #baadff;
+        --selected: #8ae0cf;
+        --selected-text: #102b27;
+        --error: #ffb3ad;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--background);
+      color: var(--text);
+      font: 1rem/1.55 system-ui, sans-serif;
+    }
+    main { width: min(100% - 2rem, 64rem); margin: 2rem auto 3rem; }
+    h1 { font-size: clamp(1.65rem, 4vw, 2.4rem); margin: 0; }
+    h2 { font-size: 1rem; margin: 0 0 .75rem; }
+    .status { color: var(--muted); margin: .35rem 0 1rem; }
+    #error { color: var(--error); }
+    .cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
+    .panel {
+      min-width: 0;
+      padding: 1rem;
+      border: 1px solid var(--line);
+      border-radius: .85rem;
+      background: var(--surface);
+    }
+    .bedroom { border-top: 3px solid var(--bedroom); }
+    .other { border-top: 3px solid var(--other); }
+    dl { display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; margin: 0; }
+    dt { color: var(--muted); font-size: .85rem; }
+    dd { margin: 0; font-size: 1.35rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+    .ranges { display: flex; flex-wrap: wrap; gap: .4rem; margin: 1.25rem 0 .75rem; }
+    button {
+      border: 1px solid var(--line);
+      border-radius: .45rem;
+      background: var(--surface);
+      color: var(--text);
+      padding: .5rem .8rem;
+      font: inherit;
+      cursor: pointer;
+    }
+    button[aria-pressed="true"] {
+      background: var(--selected);
+      border-color: var(--selected);
+      color: var(--selected-text);
+    }
+    .chart-panel + .chart-panel { margin-top: .75rem; }
+    .plot { position: relative; height: clamp(13rem, 35vw, 19rem); }
+    @media (max-width: 42rem) {
+      .cards { grid-template-columns: 1fr; }
+      main { margin-top: 1rem; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>室内センサーログ</h1>
+      <p class="status" role="status">最終記録（日本時間） <span id="latest">読み込み中…</span></p>
+      <p id="error" role="alert" hidden></p>
+    </header>
+
+    <div class="cards">
+      <section class="panel bedroom">
+        <h2>寝室 · CO2センサー（温湿度計） 97</h2>
+        <dl>
+          <div><dt>温度</dt><dd id="bedroom-temperature">—</dd></div>
+          <div><dt>湿度</dt><dd id="bedroom-humidity">—</dd></div>
+          <div><dt>CO2</dt><dd id="bedroom-co2">—</dd></div>
+        </dl>
+      </section>
+      <section class="panel other">
+        <h2>温湿度計プラス 19</h2>
+        <dl>
+          <div><dt>温度</dt><dd id="other-temperature">—</dd></div>
+          <div><dt>湿度</dt><dd id="other-humidity">—</dd></div>
+        </dl>
+      </section>
+    </div>
+
+    <div class="ranges" role="group" aria-label="グラフの表示範囲">
+      <button type="button" data-hours="24" aria-pressed="true">24時間</button>
+      <button type="button" data-hours="72" aria-pressed="false">3日</button>
+      <button type="button" data-hours="168" aria-pressed="false">7日</button>
+      <button type="button" data-hours="0" aria-pressed="false">全期間</button>
+    </div>
+
+    <section class="panel chart-panel">
+      <h2>温度（℃）</h2>
+      <div class="plot"><canvas id="temperature" role="img" aria-label="2台のセンサーの温度の推移"></canvas></div>
+    </section>
+    <section class="panel chart-panel">
+      <h2>湿度（%）</h2>
+      <div class="plot"><canvas id="humidity" role="img" aria-label="2台のセンサーの湿度の推移"></canvas></div>
+    </section>
+    <section class="panel chart-panel">
+      <h2>CO2（ppm）</h2>
+      <div class="plot"><canvas id="co2" role="img" aria-label="寝室のCO2濃度の推移"></canvas></div>
+    </section>
+  </main>
+
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.9/dist/chart.umd.min.js"></script>
+  <script>
+    const csvUrl = 'https://raw.githubusercontent.com/peipeipe/switchbot-sleep-log/main/data/sensors.csv';
+    const sensors = [
+      { key: 'bedroom', name: 'CO2センサー（温湿度計） 97', label: '寝室' },
+      { key: 'other', name: '温湿度計プラス 19', label: '温湿度計プラス 19' }
+    ];
+    const metrics = [
+      { key: 'temperature', unit: '℃', sensors },
+      { key: 'humidity', unit: '%', sensors },
+      { key: 'co2', unit: ' ppm', sensors: sensors.slice(0, 1) }
+    ];
+    const jst = { timeZone: 'Asia/Tokyo', hourCycle: 'h23' };
+    const tickTime = new Intl.DateTimeFormat('ja-JP', {
+      ...jst, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit'
+    });
+    const recordTime = new Intl.DateTimeFormat('ja-JP', {
+      ...jst, year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', second: '2-digit'
+    });
+    const hourMs = 60 * 60 * 1000;
+    const charts = new Map();
+    const latest = document.getElementById('latest');
+    const error = document.getElementById('error');
+    let records = [];
+    let rangeHours = 24;
+    let refreshing = false;
+
+    function parseReading(raw) {
+      const value = raw?.trim();
+      if (!value) return null;
+      const number = Number(value);
+      return Number.isFinite(number) ? number : null;
+    }
+
+    function parseCsv(csv) {
+      const [header, ...lines] = csv.trim().split(/\r?\n/);
+      if (header !== 'timestamp_jst,device_id,device_name,device_type,temperature,humidity,co2,battery') {
+        throw new Error('CSVの列が想定と異なります。');
+      }
+      const rows = [];
+      for (const line of lines) {
+        const [timestamp, , name, , temperature, humidity, co2] = line.split(',');
+        const sensor = sensors.find(candidate => candidate.name === name);
+        const time = Date.parse(timestamp);
+        if (!sensor || !Number.isFinite(time)) continue;
+        rows.push({
+          time, sensor: sensor.key,
+          temperature: parseReading(temperature),
+          humidity: parseReading(humidity),
+          co2: parseReading(co2)
+        });
+      }
+      return rows.sort((a, b) => a.time - b.time);
+    }
+
+    function renderLatest() {
+      latest.textContent = recordTime.format(records.at(-1).time);
+      for (const sensor of sensors) {
+        const row = records.findLast(record => record.sensor === sensor.key);
+        for (const metric of metrics.filter(item => item.sensors.includes(sensor))) {
+          const value = row?.[metric.key];
+          document.getElementById(`${sensor.key}-${metric.key}`).textContent =
+            value == null ? '—' : `${value}${metric.unit}`;
+        }
+      }
+    }
+
+    function renderCharts() {
+      if (!records.length || typeof Chart === 'undefined') return;
+      const end = records.at(-1).time;
+      const start = rangeHours ? end - rangeHours * hourMs : records[0].time;
+      const visible = records.filter(row => row.time >= start);
+      const theme = getComputedStyle(document.documentElement);
+      const muted = theme.getPropertyValue('--muted').trim();
+      const grid = theme.getPropertyValue('--line').trim();
+
+      for (const metric of metrics) {
+        const datasets = metric.sensors.map(sensor => {
+          const color = theme.getPropertyValue(`--${sensor.key}`).trim();
+          const data = visible.filter(row => row.sensor === sensor.key)
+            .map(row => ({ x: row.time, y: row[metric.key] }));
+          return {
+            label: sensor.label,
+            data,
+            borderColor: color,
+            backgroundColor: color,
+            borderDash: sensor.key === 'other' ? [5, 4] : [],
+            borderWidth: 2,
+            pointRadius: data.filter(point => point.y !== null).length === 1 ? 3 : 0,
+            pointHitRadius: 8,
+            spanGaps: false
+          };
+        });
+
+        const options = {
+          responsive: true,
+          maintainAspectRatio: false,
+          animation: false,
+          parsing: false,
+          interaction: { mode: 'nearest', axis: 'x', intersect: false },
+          scales: {
+            x: {
+              type: 'linear',
+              min: start === end ? start - hourMs : start,
+              max: end,
+              grid: { color: grid },
+              ticks: {
+                color: muted,
+                maxRotation: 0,
+                maxTicksLimit: 7,
+                autoSkipPadding: 12,
+                callback: value => tickTime.format(value)
+              }
+            },
+            y: { grace: '5%', grid: { color: grid }, ticks: { color: muted } }
+          },
+          plugins: {
+            legend: { labels: { color: muted, boxWidth: 24 } },
+            tooltip: {
+              callbacks: {
+                title: items => recordTime.format(items[0].parsed.x),
+                label: item => `${item.dataset.label}  ${item.parsed.y}${metric.unit}`
+              }
+            }
+          }
+        };
+        const chart = charts.get(metric.key);
+        if (chart) {
+          chart.data.datasets = datasets;
+          chart.options = options;
+          chart.update('none');
+        } else {
+          charts.set(metric.key, new Chart(document.getElementById(metric.key), {
+            type: 'line', data: { datasets }, options
+          }));
+        }
+      }
+    }
+
+    async function refresh() {
+      if (refreshing) return;
+      refreshing = true;
+      try {
+        const url = new URL(csvUrl);
+        url.searchParams.set('t', Date.now());
+        const response = await fetch(url, { cache: 'no-store' });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const next = parseCsv(await response.text());
+        if (!next.length) throw new Error('センサーの記録がありません。');
+        records = next;
+        renderLatest();
+        renderCharts();
+        error.textContent = typeof Chart === 'undefined' ? 'グラフのライブラリを読み込めませんでした。' : '';
+        error.hidden = !error.textContent;
+      } catch (failure) {
+        console.error(failure);
+        if (!records.length) latest.textContent = '—';
+        error.textContent = 'センサーデータを更新できませんでした。次回の自動更新で再試行します。';
+        error.hidden = false;
+      } finally {
+        refreshing = false;
+      }
+    }
+
+    const rangeButtons = document.querySelectorAll('[data-hours]');
+    for (const button of rangeButtons) {
+      button.addEventListener('click', () => {
+        rangeHours = Number(button.dataset.hours);
+        for (const option of rangeButtons) {
+          option.setAttribute('aria-pressed', String(option === button));
+        }
+        renderCharts();
+      });
+    }
+    matchMedia('(prefers-color-scheme: dark)').addEventListener('change', renderCharts);
+    refresh();
+    setInterval(refresh, 5 * 60 * 1000);
+  </script>
+</body>
+</html>
