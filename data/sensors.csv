@@ -1975,3 +1975,5 @@ timestamp_jst,device_id,device_name,device_type,temperature,humidity,co2,battery
 2026-12-20T21:00:28+09:00,D1F434045019,温湿度計プラス 19,MeterPlus,9.4,62,,100
 2026-12-20T21:15:21+09:00,B0E9FEFC2A97,CO2センサー（温湿度計） 97,MeterPro(CO2),20.7,43,655,100
 2026-12-20T21:15:21+09:00,D1F434045019,温湿度計プラス 19,MeterPlus,9.3,62,,100
+2026-12-20T21:30:27+09:00,B0E9FEFC2A97,CO2センサー（温湿度計） 97,MeterPro(CO2),20.3,42,627,100
+2026-12-20T21:30:27+09:00,D1F434045019,温湿度計プラス 19,MeterPlus,9.3,68,,100
