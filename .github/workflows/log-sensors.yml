@@ -39,5 +39,23 @@ jobs:
             exit 0
           fi
           git commit -m "log sensors [skip ci]"
-          git pull --rebase origin main
-          git push
+          # Retry temporary Git transport failures without taking another reading.
+          for attempt in 1 2 3; do
+            if git fetch origin main; then
+              if ! git rebase FETCH_HEAD; then
+                echo "::error::Could not rebase the sensor log on main; refusing to overwrite data."
+                exit 1
+              fi
+              if git push; then
+                exit 0
+              fi
+              echo "::warning::git push failed ($attempt/3)."
+            else
+              echo "::warning::git fetch failed ($attempt/3)."
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              sleep "$((attempt * 5))"
+            fi
+          done
+          echo "::error::Could not save the sensor log after 3 attempts."
+          exit 1
